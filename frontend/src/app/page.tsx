@@ -25,6 +25,8 @@ interface ReportData {
   recommendation: string;
 }
 
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+
 export default function Home() {
   const [step, setStep] = useState<"config" | "loading" | "interview" | "report">("config");
   const [loadingProgress, setLoadingProgress] = useState(0);
@@ -88,7 +90,7 @@ export default function Home() {
 
     try {
       // Fetch the first question from the backend
-      const res = await fetch("http://localhost:8000/api/interview/next", {
+      const res = await fetch(`${API_BASE}/api/interview/next`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -129,7 +131,7 @@ export default function Home() {
     setConversationHistory(updatedHistory);
 
     try {
-      const res = await fetch("http://localhost:8000/api/interview/next", {
+      const res = await fetch(`${API_BASE}/api/interview/next`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -149,7 +151,7 @@ export default function Home() {
         setLoadingText("Interview complete! Evaluating transcript and generating scoring scorecard...");
 
         // Start report generation
-        const reportRes = await fetch("http://localhost:8000/api/report/generate", {
+        const reportRes = await fetch(`${API_BASE}/api/report/generate`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
