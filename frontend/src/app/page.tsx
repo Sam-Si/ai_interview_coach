@@ -9,40 +9,29 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
-import { Sparkles, ArrowRight, Terminal, User, Brain, Award, Send, RefreshCw, Star, CheckCircle2, AlertCircle } from "lucide-react";
+import { Sparkles, ArrowRight, Terminal, User, Brain, Award, Send, RefreshCw, Star, CheckCircle2, AlertCircle, AlertTriangle } from "lucide-react";
 
-// Mock Interview Questions by Track
-const QUESTIONS_BY_TRACK: Record<string, string[]> = {
-  frontend: [
-    "Explain the key differences between Server Components and Client Components in Next.js. In what scenario is a Server Component preferred?",
-    "How does the reconciliation process in React work, and how does React optimize rendering updates using keys?"
-  ],
-  backend: [
-    "What are the pros and cons of using REST vs. GraphQL for API designs, and how would you implement rate limiting in FastAPI?",
-    "Explain database index structures (e.g., B-Trees) and how you would diagnose a slow-running query in PostgreSQL."
-  ],
-  system_design: [
-    "How would you design a scalable real-time chat application like Slack? Discuss database choices, WebSockets, and message sequencing.",
-    "Describe how you would design a content delivery network (CDN) cache invalidation strategy to handle millions of active updates."
-  ],
-  behavioral: [
-    "Tell me about a time you had to deliver a critical project under tight deadlines with incomplete specifications. How did you manage it?",
-    "Describe a situation where you disagreed with a technical decision made by your lead. How did you communicate your feedback?"
-  ]
-};
+interface ChatMessage {
+  role: string;
+  content: string;
+}
 
-const LOADING_STEPS = [
-  "Analyzing target track and seniority level...",
-  "Synthesizing customized technical questions...",
-  "Setting up secure virtual compiler environment...",
-  "Initializing LLM feedback evaluation engine...",
-  "Ready to start!"
-];
+interface ReportData {
+  score: number;
+  strengths: string | string[];
+  weaknesses: string | string[];
+  revision_areas: string;
+  verdict: string;
+  recommendation: string;
+}
 
 export default function Home() {
   const [step, setStep] = useState<"config" | "loading" | "interview" | "report">("config");
   const [loadingProgress, setLoadingProgress] = useState(0);
   const [loadingText, setLoadingText] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
   const [form, setForm] = useState({
     name: "",
     track: "frontend",
@@ -50,87 +39,166 @@ export default function Home() {
     focus: ""
   });
   
-  const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
-  const [answers, setAnswers] = useState<string[]>(["", ""]);
+  const [conversationHistory, setConversationHistory] = useState<ChatMessage[]>([]);
+  const [currentQuestion, setCurrentQuestion] = useState("");
   const [userAnswer, setUserAnswer] = useState("");
-  
-  // Loading progression effect
+  const [report, setReport] = useState<ReportData | null>(null);
+
+  // Simulated loading bar progress
   useEffect(() => {
     if (step !== "loading") return;
     
+    setLoadingProgress(0);
+    const loadingSteps = [
+      "Analyzing target track and seniority level...",
+      "Synthesizing customized technical questions...",
+      "Connecting to Groq Llama-3.3-70b engine...",
+      "Setting up secure virtual compiler environment...",
+      "Ready to start!"
+    ];
+
     let currentProgress = 0;
     const interval = setInterval(() => {
-      currentProgress += 2;
+      currentProgress += 4;
       setLoadingProgress(currentProgress);
       
       const stepIdx = Math.min(
-        Math.floor((currentProgress / 100) * LOADING_STEPS.length),
-        LOADING_STEPS.length - 1
+        Math.floor((currentProgress / 100) * loadingSteps.length),
+        loadingSteps.length - 1
       );
-      setLoadingText(LOADING_STEPS[stepIdx]);
+      setLoadingText(loadingSteps[stepIdx]);
       
       if (currentProgress >= 100) {
         clearInterval(interval);
-        setTimeout(() => {
-          setStep("interview");
-          setCurrentQuestionIndex(0);
-          setUserAnswer("");
-        }, 500);
       }
-    }, 80);
+    }, 120);
     
     return () => clearInterval(interval);
   }, [step]);
 
-  const handleStart = (e: React.FormEvent) => {
+  // Handle starting the interview
+  const handleStart = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.name.trim()) return;
-    setLoadingProgress(0);
+    
     setStep("loading");
+    setErrorMessage(null);
+    setConversationHistory([]);
+    setReport(null);
+
+    try {
+      // Fetch the first question from the backend
+      const res = await fetch("http://localhost:8000/api/interview/next", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          topic: form.track,
+          difficulty: form.seniority,
+          conversation_history: []
+        })
+      });
+
+      if (!res.ok) throw new Error("Failed to fetch initial question from backend.");
+      const data = await res.json();
+
+      // Ensure the progress reaches 100% before transition
+      setTimeout(() => {
+        setConversationHistory([{ role: "assistant", content: data.content }]);
+        setCurrentQuestion(data.content);
+        setStep("interview");
+        setUserAnswer("");
+      }, 3000);
+
+    } catch (err: any) {
+      setStep("config");
+      setErrorMessage(err.message || "Failed to connect to the backend server. Make sure it is running on port 8000.");
+    }
   };
 
-  const handleAnswerSubmit = () => {
-    if (!userAnswer.trim()) return;
+  // Submit response and get next question or trigger report
+  const handleAnswerSubmit = async () => {
+    if (!userAnswer.trim() || isSubmitting) return;
     
-    const newAnswers = [...answers];
-    newAnswers[currentQuestionIndex] = userAnswer;
-    setAnswers(newAnswers);
-    
-    if (currentQuestionIndex < 1) {
-      setCurrentQuestionIndex(1);
-      setUserAnswer("");
-    } else {
-      setStep("report");
+    setIsSubmitting(true);
+    setErrorMessage(null);
+
+    const updatedHistory = [
+      ...conversationHistory,
+      { role: "user", content: userAnswer }
+    ];
+    setConversationHistory(updatedHistory);
+
+    try {
+      const res = await fetch("http://localhost:8000/api/interview/next", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          topic: form.track,
+          difficulty: form.seniority,
+          conversation_history: updatedHistory
+        })
+      });
+
+      if (!res.ok) throw new Error("Failed to submit answer to backend.");
+      const data = await res.json();
+
+      if (data.is_complete) {
+        // Conclude interview and generate report
+        setStep("loading");
+        setLoadingProgress(0);
+        setLoadingText("Interview complete! Evaluating transcript and generating scoring scorecard...");
+
+        // Start report generation
+        const reportRes = await fetch("http://localhost:8000/api/report/generate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            topic: form.track,
+            difficulty: form.seniority,
+            conversation_history: updatedHistory
+          })
+        });
+
+        if (!reportRes.ok) throw new Error("Failed to generate report card from backend.");
+        const reportData = await reportRes.json();
+        
+        setReport(reportData);
+        setStep("report");
+      } else {
+        // Append interviewer's next question
+        setConversationHistory(prev => [...prev, { role: "assistant", content: data.content }]);
+        setCurrentQuestion(data.content);
+        setUserAnswer("");
+      }
+
+    } catch (err: any) {
+      setErrorMessage(err.message || "Connection failed. Please try submitting again.");
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
   const resetAll = () => {
     setForm({ name: "", track: "frontend", seniority: "mid", focus: "" });
-    setAnswers(["", ""]);
+    setConversationHistory([]);
     setUserAnswer("");
+    setReport(null);
+    setErrorMessage(null);
     setStep("config");
   };
 
-  const questions = QUESTIONS_BY_TRACK[form.track] || QUESTIONS_BY_TRACK.frontend;
-
-  // Mock report card content
-  const mockScore = 84;
-  const mockStrengths = [
-    "Demonstrated strong structured conceptual logic.",
-    "Correctly identified industry architectural design choices.",
-    "Excellent communication and articulation of technical trade-offs."
-  ];
-  const mockWeaknesses = [
-    "Could provide more concrete examples of production scale pitfalls.",
-    "Omitted mention of error boundary handling or edge failure models."
-  ];
+  // Helper helper to split report paragraph strings into array elements
+  const splitSentences = (text: string | string[]): string[] => {
+    if (Array.isArray(text)) return text;
+    if (!text) return [];
+    return text.split(/(?<=\.)\s+/).filter(Boolean);
+  };
 
   return (
     <div className="relative min-h-screen w-full flex flex-col items-center justify-center bg-gradient-to-b from-slate-950 via-zinc-950 to-black text-slate-100 font-sans p-4 sm:p-6 overflow-x-hidden">
       {/* Background glow meshes */}
       <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[600px] bg-blue-500/10 rounded-full blur-[140px] pointer-events-none" />
       <div className="absolute top-1/4 left-1/4 w-[400px] h-[400px] bg-indigo-500/10 rounded-full blur-[120px] pointer-events-none" />
-      <div className="absolute bottom-1/4 right-1/4 w-[400px] h-[400px] bg-sky-500/5 rounded-full blur-[120px] pointer-events-none" />
       
       {/* Grid Pattern */}
       <div className="absolute inset-0 bg-[linear-gradient(to_right,#0f172a08_1px,transparent_1px),linear-gradient(to_bottom,#0f172a08_1px,transparent_1px)] bg-[size:4rem_4rem] [mask-image:radial-gradient(ellipse_60%_50%_at_50%_50%,#000_80%,transparent_100%)] pointer-events-none" />
@@ -138,6 +206,17 @@ export default function Home() {
       {/* Main Glassmorphic Wrapper */}
       <div className="relative z-10 w-full max-w-xl transition-all duration-500 ease-in-out">
         
+        {/* Error Notification Alert */}
+        {errorMessage && (
+          <div className="mb-4 p-4 rounded-xl border border-destructive/20 bg-destructive/10 text-destructive text-sm flex items-start gap-3 backdrop-blur-md">
+            <AlertTriangle className="size-5 shrink-0" />
+            <div>
+              <span className="font-semibold block mb-0.5">Connection Error</span>
+              {errorMessage}
+            </div>
+          </div>
+        )}
+
         {/* Step 1: Configuration Form */}
         {step === "config" && (
           <Card className="bg-slate-900/60 border-slate-800/85 backdrop-blur-xl shadow-2xl text-slate-100">
@@ -152,7 +231,7 @@ export default function Home() {
                 Configure Mock Interview
               </CardTitle>
               <CardDescription className="text-slate-400 text-sm mt-1.5 max-w-sm mx-auto">
-                Set up your track, and let our custom LLM prepare realistic technical challenges tailored to you.
+                Set up your profile and let our Llama-3.3 LLM generate realistic technical questions.
               </CardDescription>
             </CardHeader>
             
@@ -215,7 +294,7 @@ export default function Home() {
                   </div>
                 </div>
 
-                {/* Target Focus area */}
+                {/* Focus Focus Area */}
                 <div className="space-y-1.5">
                   <Label htmlFor="focus" className="text-slate-300 font-medium">Focus Topics / Key Technologies (Optional)</Label>
                   <Textarea
@@ -252,7 +331,7 @@ export default function Home() {
           <Card className="bg-slate-900/60 border-slate-800/80 backdrop-blur-xl shadow-2xl p-8 text-center text-slate-100 flex flex-col items-center justify-center min-h-[300px]">
             <RefreshCw className="size-10 text-blue-500 animate-spin mb-6" />
             <h3 className="text-xl font-bold mb-2">Preparing Session</h3>
-            <p className="text-sm text-slate-400 max-w-xs mb-6 h-10 transition-all duration-300">
+            <p className="text-sm text-slate-400 max-w-xs mb-6 h-12 transition-all duration-300">
               {loadingText}
             </p>
             <div className="w-full max-w-xs bg-slate-950/80 rounded-full h-2.5 overflow-hidden">
@@ -275,8 +354,8 @@ export default function Home() {
                   Track: {form.track.toUpperCase().replace("_", " ")} ({form.seniority.toUpperCase()})
                 </CardDescription>
               </div>
-              <Badge variant="outline" className="bg-slate-950 border-slate-800 text-blue-400 font-medium px-2 py-0.5">
-                Question {currentQuestionIndex + 1} of 2
+              <Badge variant="outline" className="bg-slate-950 border-slate-800 text-blue-400 font-medium px-2.5 py-0.5">
+                Dynamic Session
               </Badge>
             </CardHeader>
             
@@ -286,7 +365,7 @@ export default function Home() {
                 <div className="absolute top-0 left-0 h-full w-1 bg-blue-500" />
                 <span className="text-xs text-blue-400 font-semibold uppercase tracking-wider block mb-1">AI Interviewer</span>
                 <p className="text-sm sm:text-base font-medium leading-relaxed text-slate-200">
-                  {questions[currentQuestionIndex]}
+                  {currentQuestion}
                 </p>
               </div>
 
@@ -302,6 +381,7 @@ export default function Home() {
                   value={userAnswer}
                   onChange={(e) => setUserAnswer(e.target.value)}
                   rows={6}
+                  disabled={isSubmitting}
                   className="bg-slate-950/80 border-slate-800 focus:border-blue-500/60 focus:ring-blue-500/10 text-slate-100 placeholder-slate-600 resize-none text-sm p-3.5 leading-relaxed"
                 />
               </div>
@@ -310,31 +390,39 @@ export default function Home() {
             <CardFooter className="border-t border-slate-800/60 pt-4 flex justify-end">
               <Button
                 onClick={handleAnswerSubmit}
-                disabled={!userAnswer.trim()}
+                disabled={!userAnswer.trim() || isSubmitting}
                 className="bg-blue-600 text-white rounded-xl hover:bg-blue-500 px-5 h-10 font-medium flex items-center gap-1.5 shadow-md shadow-blue-500/10 transition-all duration-200 active:scale-95"
               >
-                <span>{currentQuestionIndex === 0 ? "Next Question" : "Finish Interview"}</span>
-                <Send className="size-4" />
+                <span>{isSubmitting ? "Generating response..." : "Submit Answer"}</span>
+                {isSubmitting ? (
+                  <RefreshCw className="size-4 animate-spin" />
+                ) : (
+                  <Send className="size-4" />
+                )}
               </Button>
             </CardFooter>
           </Card>
         )}
 
         {/* Step 4: Feedback Report */}
-        {step === "report" && (
+        {step === "report" && report && (
           <Card className="bg-slate-900/60 border-slate-800/80 backdrop-blur-xl shadow-2xl text-slate-100">
             <CardHeader className="text-center border-b border-slate-800/60 pb-4">
               <div className="flex justify-center mb-3">
-                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-emerald-500/20 bg-emerald-500/10 text-emerald-400 text-xs font-semibold tracking-wide uppercase shadow-[0_0_15px_rgba(16,185,129,0.15)]">
+                <div className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-xs font-semibold tracking-wide uppercase shadow-md ${
+                  report.recommendation === "Pass"
+                    ? "border-emerald-500/20 bg-emerald-500/10 text-emerald-400 shadow-emerald-500/5"
+                    : "border-destructive/20 bg-destructive/10 text-destructive shadow-destructive/5"
+                }`}>
                   <Award className="size-3.5" />
-                  Evaluation Report
+                  Evaluation Report ({report.recommendation})
                 </div>
               </div>
               <CardTitle className="text-2xl font-bold bg-gradient-to-b from-white to-slate-400 bg-clip-text text-transparent">
                 Nice Work, {form.name}!
               </CardTitle>
               <CardDescription className="text-slate-400 text-xs mt-1">
-                Here is your AI feedback summary based on your conceptual responses.
+                Here is your live AI feedback scorecard based on your interview answers.
               </CardDescription>
             </CardHeader>
             
@@ -344,16 +432,29 @@ export default function Home() {
                 <div className="space-y-1">
                   <span className="text-xs text-slate-400 font-semibold uppercase tracking-wider block">Overall Rating</span>
                   <div className="text-3xl font-extrabold text-blue-400 flex items-baseline gap-1">
-                    {mockScore}%
+                    {report.score}%
                     <span className="text-xs text-slate-500 font-normal">/ 100</span>
                   </div>
                 </div>
                 <div className="flex gap-0.5">
-                  {[1, 2, 3, 4].map((i) => (
-                    <Star key={i} className="size-5 fill-blue-500 text-blue-500" />
-                  ))}
-                  <Star className="size-5 text-slate-700" />
+                  {[1, 2, 3, 4, 5].map((i) => {
+                    const filled = i * 20 <= report.score;
+                    return (
+                      <Star
+                        key={i}
+                        className={`size-5 ${filled ? "fill-blue-500 text-blue-500" : "text-slate-700"}`}
+                      />
+                    );
+                  })}
                 </div>
+              </div>
+
+              {/* Verdict paragraph */}
+              <div className="space-y-1 bg-slate-950/30 p-3 rounded-lg border border-slate-800/40">
+                <span className="text-xs text-slate-500 font-semibold uppercase tracking-wider">Overall Verdict</span>
+                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed italic">
+                  "{report.verdict}"
+                </p>
               </div>
 
               {/* Strengths */}
@@ -363,7 +464,7 @@ export default function Home() {
                   Key Strengths
                 </h4>
                 <ul className="space-y-1.5 pl-5 list-disc text-xs sm:text-sm text-slate-300 leading-relaxed">
-                  {mockStrengths.map((str, idx) => (
+                  {splitSentences(report.strengths).map((str, idx) => (
                     <li key={idx}>{str}</li>
                   ))}
                 </ul>
@@ -373,13 +474,28 @@ export default function Home() {
               <div className="space-y-2">
                 <h4 className="text-sm font-bold text-amber-400 flex items-center gap-1.5">
                   <AlertCircle className="size-4" />
-                  Areas to Improve
+                  Weaknesses & Gaps
                 </h4>
                 <ul className="space-y-1.5 pl-5 list-disc text-xs sm:text-sm text-slate-300 leading-relaxed">
-                  {mockWeaknesses.map((weak, idx) => (
+                  {splitSentences(report.weaknesses).map((weak, idx) => (
                     <li key={idx}>{weak}</li>
                   ))}
                 </ul>
+              </div>
+
+              {/* Revision Areas */}
+              <div className="space-y-2">
+                <h4 className="text-sm font-bold text-blue-400 flex items-center gap-1.5">
+                  <Terminal className="size-4" />
+                  Topics to Revise
+                </h4>
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {report.revision_areas.split(",").map((area, idx) => (
+                    <Badge key={idx} variant="outline" className="bg-slate-950 border-slate-800 text-slate-300 font-normal py-0.5">
+                      {area.trim()}
+                    </Badge>
+                  ))}
+                </div>
               </div>
             </CardContent>
 
@@ -407,7 +523,7 @@ export default function Home() {
           <span>•</span>
           <div className="flex items-center gap-1">
             <Terminal className="size-3" />
-            <span>Groq API backend Ready</span>
+            <span>Groq API backend Live</span>
           </div>
         </div>
       </div>
